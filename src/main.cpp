@@ -5,6 +5,8 @@
  *           Suhu DS18B20 (GPIO7), Ultrasonik TRIG/ECHO (GPIO16/17)
  * Tampilan: LCD karakter I2C (SDA GPIO13, SCL GPIO14), 3 baris
  *
+ * Dashboard web: http://bioflok.local atau http://<IP> (WiFi diatur via portal
+ *   "Bioflok-Setup" di HP saat pertama kali menyala).
  * Kalibrasi lewat Serial Monitor 115200 (ketik "help").
  * Nilai kalibrasi disimpan di flash (Preferences), tidak hilang saat mati.
  */
@@ -14,8 +16,13 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <Preferences.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <ESPmDNS.h>
+#include <WiFiManager.h>
+#include "dashboard.h"
 
-#define FW_VERSION "1.0.1"
+#define FW_VERSION "1.1.0"
 
 // ===================== PIN =====================
 #define PIN_PH        4
@@ -26,6 +33,72 @@
 #define PIN_US_ECHO   17
 #define PIN_I2C_SDA   13
 #define PIN_I2C_SCL   14
+
+void pushHistory() {
+  hist[histHead] = {d.ph, d.tempC, d.tds, d.ec, d.ntu, d.distCm, d.levelCm};
+  histHead = (histHead + 1) % HIST_N;
+  if (histCount < HIST_N) histCount++;
+}
+
+// angka JSON ke String, "null" bila NAN
+String js(float v, int dec) { return isnan(v) ? String("null") : String(v, dec); }
+
+// ===================== WEB =====================
+void handleData() {
+  String o = "{";
+  o += "\"ph\":" + js(d.ph, 2);
+  o += ",\"suhu\":" + js(d.tempC, 2);
+  o += ",\"tds\":" + js(d.tds, 0);
+  o += ",\"ec\":" + js(d.ec, 0);
+  o += ",\"ntu\":" + js(d.ntu, 0);
+  o += ",\"jarak\":" + js(d.distCm, 1);
+  o += ",\"air\":" + js(d.levelCm, 1);
+  o += ",\"v_ph\":" + js(d.phV, 3);
+  o += ",\"v_turb\":" + js(d.turbV, 3);
+  o += ",\"v_tds\":" + js(d.tdsV, 3);
+  o += ",\"uptime\":" + String(millis() / 1000);
+  o += ",\"ip\":\"" + WiFi.localIP().toString() + "\"";
+  o += ",\"fw\":\"" FW_VERSION "\"}";
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.send(200, "application/json", o);
+}
+
+void handleHistory() {
+  const char *keys[] = {"ph", "suhu", "tds", "ec", "ntu", "jarak", "air"};
+  const int decs[] = {2, 2, 0, 0, 0, 1, 1};
+  String o;
+  o.reserve(histCount * 7 * 7 + 100);
+  o = "{";
+  for (int k = 0; k < 7; k++) {
+    if (k) o += ",";
+    o += "\""; o += keys[k]; o += "\":[";
+    for (int i = 0; i < histCount; i++) {
+      const Sample &s = hist[(histHead - histCount + i + HIST_N) % HIST_N];
+      float v = k == 0 ? s.ph : k == 1 ? s.suhu : k == 2 ? s.tds : k == 3 ? s.ec
+              : k == 4 ? s.ntu : k == 5 ? s.jarak : s.air;
+      if (i) o += ",";
+      o += js(v, decs[k]);
+    }
+    o += "]";
+  }
+  o += "}";
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.send(200, "application/json", o);
+}
+
+void startWeb() {
+  if (webOn) return;
+  webOn = true;
+  server.on("/", []() { server.send_P(200, "text/html", DASHBOARD_HTML); });
+  server.on("/api/data", handleData);
+  server.on("/api/history", handleHistory);
+  server.onNotFound([]() { server.send(404, "text/plain", "Not found"); });
+  server.begin();
+  mdnsOn = MDNS.begin(HOSTNAME);
+  if (mdnsOn) MDNS.addService("http", "tcp", 80);
+  logp("Dashboard: http://%s/  atau  http://" HOSTNAME ".local/\n",
+       WiFi.localIP().toString().c_str());
+}
 
 // ===================== LCD =====================
 #define LCD_COLS 20          // ganti 16 bila LCD Anda 16 kolom
@@ -49,6 +122,20 @@ uint8_t lcdAddr = 0;
 OneWire oneWire(PIN_DS18B20);
 DallasTemperature ds18b20(&oneWire);
 Preferences prefs;
+WiFiManager wm;
+WebServer server(80);
+bool mdnsOn = false;
+bool webOn = false;
+
+#define AP_NAME   "Bioflok-Setup"
+#define HOSTNAME  "bioflok"
+
+// ===================== RIWAYAT (untuk grafik) =====================
+#define HIST_N        120     // 120 sampel x 5 detik = 10 menit
+#define HIST_EVERY_MS 5000
+struct Sample { float ph, suhu, tds, ec, ntu, jarak, air; };
+Sample hist[HIST_N];
+int histCount = 0, histHead = 0;
 
 // ===================== KALIBRASI =====================
 struct Calib {
@@ -232,7 +319,7 @@ const char *jnum(char *out, float v, int dec) {
 }
 
 uint8_t page = 0;
-const uint8_t PAGE_COUNT = 2;
+const uint8_t PAGE_COUNT = 3;
 
 void drawLcd() {
   char a[12], line[LCD_COLS + 8];
@@ -250,6 +337,17 @@ void drawLcd() {
     lcdLine(1, line);
     snprintf(line, sizeof(line), "Jarak: %s cm", fmtNum(a, sizeof(a), d.distCm, 1));
     lcdLine(2, line);
+  } else {
+    if (WiFi.status() == WL_CONNECTED) {
+      lcdLine(0, "Dashboard WiFi:");
+      snprintf(line, sizeof(line), "%s", WiFi.localIP().toString().c_str());
+      lcdLine(1, line);
+      lcdLine(2, HOSTNAME ".local");
+    } else {
+      lcdLine(0, "WiFi belum terhubung");
+      lcdLine(1, "Setup via HP ke WiFi");
+      lcdLine(2, AP_NAME);
+    }
   }
 }
 
@@ -262,6 +360,8 @@ void printHelp() {
   logp("tds <ppm>    : celup probe TDS di larutan standar, mis. tds 707\n");
   logp("tinggi <cm>  : jarak sensor ultrasonik ke dasar kolam, mis. tinggi 120\n");
   logp("info         : tampilkan nilai kalibrasi\n");
+  logp("wifi         : status WiFi & alamat dashboard\n");
+  logp("wifireset    : hapus WiFi tersimpan, buka portal " AP_NAME "\n");
   logp("reset        : kembalikan kalibrasi ke default\n");
   logp("help         : tampilkan bantuan ini\n\n");
 }
@@ -306,6 +406,16 @@ void handleCommand(String cmd) {
       saveCalib();
       logp("OK tinggi kolam = %.1f cm\n", cal.tankCm);
     } else logp("Gagal: contoh 'tinggi 120'\n");
+  } else if (cmd == "wifi") {
+    if (WiFi.status() == WL_CONNECTED)
+      logp("WiFi %s, IP %s, RSSI %d dBm, http://" HOSTNAME ".local/\n",
+           WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    else logp("WiFi belum terhubung. Sambungkan HP ke WiFi " AP_NAME "\n");
+  } else if (cmd == "wifireset") {
+    logp("WiFi dihapus, restart...\n");
+    wm.resetSettings();
+    delay(500);
+    ESP.restart();
   } else if (cmd == "info") {
     printCalib();
   } else if (cmd == "reset") {
@@ -372,7 +482,19 @@ void setup() {
 
   printCalib();
   printHelp();
-  delay(1500);
+
+  // WiFi non-blocking: sensor & LCD tetap jalan walau portal setup terbuka
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(HOSTNAME);
+  wm.setConfigPortalBlocking(false);
+  wm.setConfigPortalTimeout(0);
+  wm.setTitle("Kolam Bioflok");
+  if (wm.autoConnect(AP_NAME)) {
+    startWeb();
+  } else {
+    logp("Portal setup WiFi aktif: sambungkan HP ke WiFi %s (buka 192.168.4.1)\n", AP_NAME);
+  }
+  delay(1000);
 }
 
 unsigned long tRead = 0, tPage = 0;
@@ -383,7 +505,17 @@ void loop() {
   pollSerial(Serial0, rxUart);
 #endif
 
+  wm.process();
+  if (!webOn && WiFi.status() == WL_CONNECTED) startWeb();
+  if (webOn) server.handleClient();
+
   unsigned long now = millis();
+
+  static unsigned long tHist = 0;
+  if (now - tHist >= HIST_EVERY_MS && tRead != 0) {
+    tHist = now;
+    pushHistory();
+  }
 
   if (now - tRead >= READ_INTERVAL_MS || tRead == 0) {
     tRead = now;

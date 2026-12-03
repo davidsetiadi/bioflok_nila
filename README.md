@@ -1,12 +1,21 @@
 # IoT Kolam Bioflok — ESP32-S3
 
-Firmware monitoring kualitas air kolam bioflok (nila) berbasis **ESP32-S3**. Semua hasil baca sensor tampil di **LCD karakter I2C 3 baris** (2 halaman bergantian tiap 3 detik) dan dikirim ke Serial dalam format JSON.
+Firmware monitoring kualitas air kolam bioflok (nila) berbasis **ESP32-S3**. Semua hasil baca sensor tampil di **LCD karakter I2C 3 baris** (2 halaman bergantian tiap 3 detik) ditampilkan di **dashboard web** lewat WiFi, serta dikirim ke Serial dalam format JSON.
 
 | Halaman 1 | Halaman 2 |
 |---|---|
 | `pH   : 7.12` | `Keruh: 850 NTU` |
 | `Suhu : 28.5 C` | `Air  : 64.8 cm` |
 | `TDS  : 450 ppm` | `Jarak: 35.2 cm` |
+
+## Dashboard web (WiFi lokal)
+1. Saat pertama menyala, LCD menampilkan **Setup via HP**. Sambungkan HP ke WiFi **Bioflok-Setup**, halaman setup terbuka otomatis (atau buka `192.168.4.1`), pilih WiFi kolam/rumah, isi password, Save.
+2. Setelah terhubung, halaman ke-3 LCD menampilkan **IP** perangkat.
+3. Buka `http://bioflok.local` atau `http://<IP>` dari HP/laptop yang **satu WiFi**. Data diperbarui tiap 2 detik, grafik 10 menit terakhir.
+
+Sensor tetap terbaca dan tampil di LCD walau WiFi belum diatur. Ganti WiFi: ketik `wifireset` di Serial Monitor.
+
+API JSON untuk aplikasi lain: `GET /api/data` (nilai terkini) dan `GET /api/history` (120 sampel terakhir per 5 detik).
 
 ## Wiring
 | Sensor | Pin sensor | GPIO ESP32-S3 |
@@ -24,7 +33,7 @@ Semua GND disatukan. Alamat LCD (0x27 / 0x3F, dll.) dideteksi otomatis.
 
 > ⚠️ **Pin ESP32-S3 maksimal 3.3V.** Sensor pH, turbidity, dan ECHO ultrasonik yang diberi daya 5V bisa mengeluarkan sampai ±4.5V.
 > Pasang pembagi tegangan (mis. R1 = 10k seri, R2 = 20k ke GND) lalu isi rasionya di `src/main.cpp`:
-> `DIV_PH`, `DIV_TURBIDITY`, `DIV_TDS` = (R1+R2)/R2 = **1.5**. Untuk ECHO cukup pembagi tanpa perubahan kode.
+> `DIV_PH`, `DIV_TURBIDITY` sudah diset **1.5** (mulai v1.0.1); `DIV_TDS` = 1.0. Untuk ECHO cukup pembagi tanpa perubahan kode.
 > Sensor TDS Gravity aman di 3.3V.
 
 LCD dengan 16 kolom? Ubah `LCD_COLS` menjadi `16`.
@@ -49,6 +58,8 @@ Board tidak terdeteksi? Tahan **BOOT**, tekan **RST**, lepas BOOT.
 | `tds 707` | Probe TDS di larutan standar (isi sesuai nilai ppm larutan) |
 | `tinggi 120` | Jarak sensor ultrasonik ke dasar kolam (cm) → tinggi air = tinggi − jarak |
 | `info` | Lihat nilai kalibrasi |
+| `wifi` | Status WiFi & alamat dashboard |
+| `wifireset` | Hapus WiFi tersimpan, buka portal setup |
 | `reset` | Kembalikan ke default |
 
 Nilai kalibrasi disimpan di flash, tidak hilang saat listrik mati. TDS otomatis dikompensasi suhu dari DS18B20.
