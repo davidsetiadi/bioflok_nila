@@ -34,72 +34,6 @@
 #define PIN_I2C_SDA   13
 #define PIN_I2C_SCL   14
 
-void pushHistory() {
-  hist[histHead] = {d.ph, d.tempC, d.tds, d.ec, d.ntu, d.distCm, d.levelCm};
-  histHead = (histHead + 1) % HIST_N;
-  if (histCount < HIST_N) histCount++;
-}
-
-// angka JSON ke String, "null" bila NAN
-String js(float v, int dec) { return isnan(v) ? String("null") : String(v, dec); }
-
-// ===================== WEB =====================
-void handleData() {
-  String o = "{";
-  o += "\"ph\":" + js(d.ph, 2);
-  o += ",\"suhu\":" + js(d.tempC, 2);
-  o += ",\"tds\":" + js(d.tds, 0);
-  o += ",\"ec\":" + js(d.ec, 0);
-  o += ",\"ntu\":" + js(d.ntu, 0);
-  o += ",\"jarak\":" + js(d.distCm, 1);
-  o += ",\"air\":" + js(d.levelCm, 1);
-  o += ",\"v_ph\":" + js(d.phV, 3);
-  o += ",\"v_turb\":" + js(d.turbV, 3);
-  o += ",\"v_tds\":" + js(d.tdsV, 3);
-  o += ",\"uptime\":" + String(millis() / 1000);
-  o += ",\"ip\":\"" + WiFi.localIP().toString() + "\"";
-  o += ",\"fw\":\"" FW_VERSION "\"}";
-  server.sendHeader("Access-Control-Allow-Origin", "*");
-  server.send(200, "application/json", o);
-}
-
-void handleHistory() {
-  const char *keys[] = {"ph", "suhu", "tds", "ec", "ntu", "jarak", "air"};
-  const int decs[] = {2, 2, 0, 0, 0, 1, 1};
-  String o;
-  o.reserve(histCount * 7 * 7 + 100);
-  o = "{";
-  for (int k = 0; k < 7; k++) {
-    if (k) o += ",";
-    o += "\""; o += keys[k]; o += "\":[";
-    for (int i = 0; i < histCount; i++) {
-      const Sample &s = hist[(histHead - histCount + i + HIST_N) % HIST_N];
-      float v = k == 0 ? s.ph : k == 1 ? s.suhu : k == 2 ? s.tds : k == 3 ? s.ec
-              : k == 4 ? s.ntu : k == 5 ? s.jarak : s.air;
-      if (i) o += ",";
-      o += js(v, decs[k]);
-    }
-    o += "]";
-  }
-  o += "}";
-  server.sendHeader("Access-Control-Allow-Origin", "*");
-  server.send(200, "application/json", o);
-}
-
-void startWeb() {
-  if (webOn) return;
-  webOn = true;
-  server.on("/", []() { server.send_P(200, "text/html", DASHBOARD_HTML); });
-  server.on("/api/data", handleData);
-  server.on("/api/history", handleHistory);
-  server.onNotFound([]() { server.send(404, "text/plain", "Not found"); });
-  server.begin();
-  mdnsOn = MDNS.begin(HOSTNAME);
-  if (mdnsOn) MDNS.addService("http", "tcp", 80);
-  logp("Dashboard: http://%s/  atau  http://" HOSTNAME ".local/\n",
-       WiFi.localIP().toString().c_str());
-}
-
 // ===================== LCD =====================
 #define LCD_COLS 20          // ganti 16 bila LCD Anda 16 kolom
 #define LCD_ROWS 3           // jumlah baris yang dipakai
@@ -285,6 +219,73 @@ void readSensors() {
   d.levelCm = isnan(d.distCm) ? NAN : max(0.0f, cal.tankCm - d.distCm);
 }
 
+// ===================== RIWAYAT & WEB =====================
+void pushHistory() {
+  hist[histHead] = {d.ph, d.tempC, d.tds, d.ec, d.ntu, d.distCm, d.levelCm};
+  histHead = (histHead + 1) % HIST_N;
+  if (histCount < HIST_N) histCount++;
+}
+
+// angka JSON ke String, "null" bila NAN
+String js(float v, int dec) { return isnan(v) ? String("null") : String(v, dec); }
+
+// ===================== WEB =====================
+void handleData() {
+  String o = "{";
+  o += "\"ph\":" + js(d.ph, 2);
+  o += ",\"suhu\":" + js(d.tempC, 2);
+  o += ",\"tds\":" + js(d.tds, 0);
+  o += ",\"ec\":" + js(d.ec, 0);
+  o += ",\"ntu\":" + js(d.ntu, 0);
+  o += ",\"jarak\":" + js(d.distCm, 1);
+  o += ",\"air\":" + js(d.levelCm, 1);
+  o += ",\"v_ph\":" + js(d.phV, 3);
+  o += ",\"v_turb\":" + js(d.turbV, 3);
+  o += ",\"v_tds\":" + js(d.tdsV, 3);
+  o += ",\"uptime\":" + String(millis() / 1000);
+  o += ",\"ip\":\"" + WiFi.localIP().toString() + "\"";
+  o += ",\"fw\":\"" FW_VERSION "\"}";
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.send(200, "application/json", o);
+}
+
+void handleHistory() {
+  const char *keys[] = {"ph", "suhu", "tds", "ec", "ntu", "jarak", "air"};
+  const int decs[] = {2, 2, 0, 0, 0, 1, 1};
+  String o;
+  o.reserve(histCount * 7 * 7 + 100);
+  o = "{";
+  for (int k = 0; k < 7; k++) {
+    if (k) o += ",";
+    o += "\""; o += keys[k]; o += "\":[";
+    for (int i = 0; i < histCount; i++) {
+      const Sample &s = hist[(histHead - histCount + i + HIST_N) % HIST_N];
+      float v = k == 0 ? s.ph : k == 1 ? s.suhu : k == 2 ? s.tds : k == 3 ? s.ec
+              : k == 4 ? s.ntu : k == 5 ? s.jarak : s.air;
+      if (i) o += ",";
+      o += js(v, decs[k]);
+    }
+    o += "]";
+  }
+  o += "}";
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.send(200, "application/json", o);
+}
+
+void startWeb() {
+  if (webOn) return;
+  webOn = true;
+  server.on("/", []() { server.send_P(200, "text/html", DASHBOARD_HTML); });
+  server.on("/api/data", handleData);
+  server.on("/api/history", handleHistory);
+  server.onNotFound([]() { server.send(404, "text/plain", "Not found"); });
+  server.begin();
+  mdnsOn = MDNS.begin(HOSTNAME);
+  if (mdnsOn) MDNS.addService("http", "tcp", 80);
+  logp("Dashboard: http://%s/  atau  http://" HOSTNAME ".local/\n",
+       WiFi.localIP().toString().c_str());
+}
+
 // ===================== LCD =====================
 uint8_t findLcdAddr() {
   const uint8_t cand[] = {0x27, 0x3F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26,
@@ -330,7 +331,7 @@ void drawLcd() {
     lcdLine(1, line);
     snprintf(line, sizeof(line), "TDS  : %s ppm", fmtNum(a, sizeof(a), d.tds, 0));
     lcdLine(2, line);
-  } else {
+  } else if (page == 1) {
     snprintf(line, sizeof(line), "Keruh: %s NTU", fmtNum(a, sizeof(a), d.ntu, 0));
     lcdLine(0, line);
     snprintf(line, sizeof(line), "Air  : %s cm", fmtNum(a, sizeof(a), d.levelCm, 1));
