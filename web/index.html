@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IoT Kolam Bioflok ESP32-S3 — Web Flasher</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    body{font-family:system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 20px;color:#1d2433;line-height:1.6}
+    h1{margin-bottom:4px} .sub{color:#667;margin-top:0}
+    .card{background:#eef7f3;border-radius:14px;padding:20px 24px;margin:24px 0}
+    esp-web-install-button button{background:#138a5e;color:#fff;border:0;border-radius:10px;padding:12px 22px;font-size:16px;cursor:pointer}
+    table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid #dde;padding:6px 8px;text-align:left}
+    ol li{margin-bottom:6px}
+  </style>
+</head>
+<body>
+  <h1>IoT Kolam Bioflok</h1>
+  <p class="sub">Firmware ESP32-S3: pH, kekeruhan, TDS, suhu, level air + LCD I2C</p>
+  <div class="card">
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate">Install ke ESP32-S3</button>
+      <span slot="unsupported">Browser tidak didukung. Pakai Chrome atau Edge di laptop/PC.</span>
+      <span slot="not-allowed">Halaman harus dibuka lewat HTTPS.</span>
+    </esp-web-install-button>
+  </div>
+  <ol>
+    <li>Colokkan ESP32-S3 ke laptop dengan kabel USB data (port <b>USB</b> atau <b>UART/COM</b>).</li>
+    <li>Klik <b>Install ke ESP32-S3</b>, pilih port, lalu Install.</li>
+    <li>Tidak terdeteksi? Tahan tombol <b>BOOT</b>, tekan <b>RESET</b>/<b>RST</b>, lepas BOOT, lalu coba lagi.</li>
+    <li>Setelah selesai tekan RESET. Kalibrasi lewat Serial Monitor 115200 (ketik <code>help</code>).</li>
+  </ol>
+  <table>
+    <tr><th>Sensor</th><th>GPIO</th></tr>
+    <tr><td>pH</td><td>4</td></tr>
+    <tr><td>Turbidity</td><td>5</td></tr>
+    <tr><td>TDS</td><td>6</td></tr>
+    <tr><td>Suhu DS18B20</td><td>7</td></tr>
+    <tr><td>Ultrasonik TRIG / ECHO</td><td>16 / 17</td></tr>
+    <tr><td>LCD I2C SDA / SCL</td><td>13 / 14</td></tr>
+  </table>
+</body>
+</html>

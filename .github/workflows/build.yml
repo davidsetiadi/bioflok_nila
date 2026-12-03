@@ -1,0 +1,98 @@
+name: Build firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO & esptool
+        run: pip install -U platformio esptool
+
+      - name: Build
+        run: pio run -e esp32s3
+
+      - name: Gabung jadi satu firmware.bin (flash di 0x0)
+        run: |
+          B=.pio/build/esp32s3
+          BOOT_APP0=$(find ~/.platformio/packages/framework-arduinoespressif32 -name boot_app0.bin | head -1)
+          mkdir -p dist
+          python -m esptool --chip esp32s3 merge_bin -o dist/iot-kolam-bioflok-esp32s3.bin \
+            --flash_mode dio --flash_freq 80m --flash_size 4MB \
+            0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$BOOT_APP0" 0x10000 $B/firmware.bin
+          cp $B/firmware.bin dist/iot-kolam-bioflok-esp32s3-app-only.bin
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: dist/*.bin
+
+      - name: Baca versi firmware
+        id: ver
+        run: echo "v=$(grep -oP '#define FW_VERSION "\K[^"]+' src/main.cpp)" >> "$GITHUB_OUTPUT"
+
+      - name: Release (otomatis dari FW_VERSION)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: IoT Kolam Bioflok v${{ steps.ver.outputs.v }}
+          files: dist/*.bin
+          make_latest: true
+          body: |
+            Flash `iot-kolam-bioflok-esp32s3.bin` di alamat **0x0**.
+            - Web Flasher: halaman GitHub Pages repo ini (tombol *Install ke ESP32-S3*)
+            - Atau https://espressif.github.io/esptool-js/
+            - Atau `esptool.py --chip esp32s3 write_flash 0x0 iot-kolam-bioflok-esp32s3.bin`
+
+      - name: Siapkan halaman Web Flasher
+        run: |
+          mkdir -p site
+          cp web/* site/
+          cp dist/iot-kolam-bioflok-esp32s3.bin site/
+          V=${GITHUB_SHA::8}
+          sed -i "s|iot-kolam-bioflok-esp32s3.bin\"|iot-kolam-bioflok-esp32s3.bin?v=$V\"|; s|\"version\": \"[^\"]*\"|\"version\": \"${{ steps.ver.outputs.v }}\"|" site/manifest.json
+          sed -i "s|manifest.json\"|manifest.json?v=$V\"|; s|</h1>| <small style='font-size:14px;color:#889'>v${{ steps.ver.outputs.v }}</small></h1>|" site/index.html
+          cat site/manifest.json
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        with:
+          path: site
+
+  pages:
+    # Aktifkan dulu: Settings -> Pages -> Source: GitHub Actions
+    needs: build
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
