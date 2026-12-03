@@ -15,7 +15,7 @@
 #include <DallasTemperature.h>
 #include <Preferences.h>
 
-#define FW_VERSION "1.0.0"
+#define FW_VERSION "1.0.1"
 
 // ===================== PIN =====================
 #define PIN_PH        4
@@ -36,8 +36,8 @@
 // Bila output sensor 5V diturunkan dengan pembagi tegangan,
 // isi rasio = (R1+R2)/R2. Contoh R1=10k, R2=20k -> 1.5
 // Tanpa pembagi (sensor diberi daya 3.3V) -> 1.0
-#define DIV_PH        1.0f
-#define DIV_TURBIDITY 1.0f
+#define DIV_PH        1.5f
+#define DIV_TURBIDITY 1.5f
 #define DIV_TDS       1.0f
 
 // ===================== INTERVAL =====================
