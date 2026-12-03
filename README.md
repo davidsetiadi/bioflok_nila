@@ -54,6 +54,7 @@ Board tidak terdeteksi? Tahan **BOOT**, tekan **RST**, lepas BOOT.
 |---|---|
 | `ph7` | Probe di buffer pH 7, tunggu stabil ±1 menit, lalu ketik |
 | `ph4` | Probe di buffer pH 4 (bilas dulu), lalu ketik |
+| `ph 7.3` | Kalibrasi 1 titik bila tidak punya buffer: isi pH air saat ini menurut pH meter/lakmus |
 | `turb` | Sensor turbidity di air jernih (0 NTU) |
 | `tds 707` | Probe TDS di larutan standar (isi sesuai nilai ppm larutan) |
 | `tinggi 120` | Jarak sensor ultrasonik ke dasar kolam (cm) → tinggi air = tinggi − jarak |

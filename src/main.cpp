@@ -22,7 +22,7 @@
 #include <WiFiManager.h>
 #include "dashboard.h"
 
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.1.1"
 
 // ===================== PIN =====================
 #define PIN_PH        4
@@ -357,6 +357,7 @@ void printHelp() {
   logp("\n=== Perintah kalibrasi (ketik lalu Enter) ===\n");
   logp("ph7          : celup probe di buffer pH 7, lalu ketik ph7\n");
   logp("ph4          : celup probe di buffer pH 4, lalu ketik ph4\n");
+  logp("ph <nilai>   : kalibrasi 1 titik, mis. 'ph 7.3' sesuai pH meter/lakmus\n");
   logp("turb         : celup sensor turbidity di air jernih\n");
   logp("tds <ppm>    : celup probe TDS di larutan standar, mis. tds 707\n");
   logp("tinggi <cm>  : jarak sensor ultrasonik ke dasar kolam, mis. tinggi 120\n");
@@ -378,13 +379,34 @@ void handleCommand(String cmd) {
   if (cmd.length() == 0) return;
 
   if (cmd == "ph7") {
+    // geser offset, kemiringan (selisih pH7-pH4) dipertahankan
+    float span = cal.phV4 - cal.phV7;
     cal.phV7 = readVolt(PIN_PH, DIV_PH);
+    cal.phV4 = cal.phV7 + span;
     saveCalib();
-    logp("OK pH7 = %.3f V\n", cal.phV7);
+    logp("OK pH7 = %.3f V (lanjutkan 'ph4' bila punya buffer pH 4)\n", cal.phV7);
   } else if (cmd == "ph4") {
-    cal.phV4 = readVolt(PIN_PH, DIV_PH);
-    saveCalib();
-    logp("OK pH4 = %.3f V\n", cal.phV4);
+    float v = readVolt(PIN_PH, DIV_PH);
+    if (fabsf(v - cal.phV7) < 0.1f) {
+      logp("Gagal: tegangan pH4 (%.3f V) hampir sama dengan pH7 (%.3f V). Probe sudah di buffer pH 4?\n", v, cal.phV7);
+    } else {
+      cal.phV4 = v;
+      saveCalib();
+      logp("OK pH4 = %.3f V, kemiringan %.3f V/pH\n", cal.phV4, (cal.phV4 - cal.phV7) / 3.0f);
+    }
+  } else if (cmd.startsWith("ph ")) {
+    // kalibrasi 1 titik: "ph 7.2" = air yang dicelup saat ini ber-pH 7.2 (dari pH meter/lakmus)
+    float x = cmd.substring(3).toFloat();
+    if (x < 1 || x > 13) {
+      logp("Gagal: contoh 'ph 7.2'\n");
+    } else {
+      float v = readVolt(PIN_PH, DIV_PH);
+      float span = cal.phV4 - cal.phV7;
+      cal.phV7 = v + (x - 7.0f) * span / 3.0f;
+      cal.phV4 = cal.phV7 + span;
+      saveCalib();
+      logp("OK: %.3f V = pH %.2f (pH7 = %.3f V)\n", v, x, cal.phV7);
+    }
   } else if (cmd == "turb") {
     float v = readVolt(PIN_TURBIDITY, DIV_TURBIDITY);
     if (v > 0.2f) {
