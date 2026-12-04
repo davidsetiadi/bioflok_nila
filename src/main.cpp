@@ -22,7 +22,7 @@
 #include <WiFiManager.h>
 #include "dashboard.h"
 
-#define FW_VERSION "1.1.1"
+#define FW_VERSION "1.2.0"
 
 // ===================== PIN =====================
 #define PIN_PH        4
@@ -172,18 +172,125 @@ float calcTDSraw(float v, float tempC) {
   return tds < 0 ? 0 : tds;
 }
 
+// ---------- Ultrasonik: auto-deteksi mode pulsa (TRIG/ECHO) atau UART ----------
+// Mode pulsa : HC-SR04, JSN-SR04T/AJ-SR04M mode 1
+// Mode UART  : A02YYUW, JSN-SR04T/AJ-SR04M mode serial (frame 0xFF H L SUM, 9600 bps)
+//              kabel: TX sensor -> GPIO17, RX sensor -> GPIO16
+enum UsMode { US_NONE, US_PULSE, US_PULSE_SWAP, US_UART };
+UsMode usMode = US_NONE;
+uint8_t usTrig = PIN_US_TRIG, usEcho = PIN_US_ECHO;
+unsigned long usLastDetect = 0;
+bool uartOn = false;
+
+void uartOff() { if (uartOn) { Serial1.end(); uartOn = false; } }
+
+const char *usModeName() {
+  switch (usMode) {
+    case US_PULSE: return "pulsa TRIG16/ECHO17";
+    case US_PULSE_SWAP: return "pulsa (tertukar) TRIG17/ECHO16";
+    case US_UART: return "UART 9600 (RX17/TX16)";
+    default: return "tidak terdeteksi";
+  }
+}
+
+unsigned long pulseOnce(uint8_t trig, uint8_t echo) {
+  digitalWrite(trig, LOW);
+  delayMicroseconds(5);
+  digitalWrite(trig, HIGH);
+  delayMicroseconds(20);             // JSN-SR04T butuh pulsa > 10us
+  digitalWrite(trig, LOW);
+  return pulseIn(echo, HIGH, 35000UL); // maks ~6 m
+}
+
+void usPinsPulse(uint8_t trig, uint8_t echo) {
+  uartOff();
+  pinMode(echo, INPUT);
+  pinMode(trig, OUTPUT);
+  digitalWrite(trig, LOW);
+  usTrig = trig; usEcho = echo;
+}
+
+// baca 1 frame UART (0xFF H L SUM), kembalikan mm atau -1
+int uartReadMm(uint32_t waitMs) {
+  while (Serial1.available()) Serial1.read();     // buang data lama
+  Serial1.write(0x55);                             // memicu sensor mode "trigger UART"
+  uint8_t b[4]; int idx = 0;
+  unsigned long t0 = millis();
+  while (millis() - t0 < waitMs) {
+    if (!Serial1.available()) { delay(1); continue; }
+    uint8_t c = Serial1.read();
+    if (idx == 0 && c != 0xFF) continue;
+    b[idx++] = c;
+    if (idx == 4) {
+      if (((b[0] + b[1] + b[2]) & 0xFF) == b[3]) return b[1] * 256 + b[2];
+      idx = 0;
+    }
+  }
+  return -1;
+}
+
+bool tryPulse(uint8_t trig, uint8_t echo, bool verbose) {
+  usPinsPulse(trig, echo);
+  delay(5);
+  if (verbose) logp("  ECHO (GPIO%d) saat diam: %s\n", echo, digitalRead(echo) ? "HIGH" : "LOW");
+  int ok = 0;
+  for (int i = 0; i < 3; i++) {
+    unsigned long us = pulseOnce(trig, echo);
+    if (verbose) logp("  pulsa %d: %lu us %s\n", i + 1, us, us ? "" : "(tidak ada ECHO)");
+    if (us) ok++;
+    delay(70);
+  }
+  return ok > 0;
+}
+
+bool tryUart(bool verbose) {
+  Serial1.begin(9600, SERIAL_8N1, PIN_US_ECHO, PIN_US_TRIG);  // RX=17, TX=16
+  uartOn = true;
+  delay(50);
+  int got = 0;
+  for (int i = 0; i < 3; i++) {
+    int mm = uartReadMm(250);
+    if (verbose) logp("  UART %d: %s\n", i + 1, mm < 0 ? "tidak ada frame" : String(mm).c_str());
+    if (mm >= 0) got++;
+  }
+  if (!got) uartOff();
+  return got > 0;
+}
+
+void detectUltrasonic(bool verbose) {
+  usLastDetect = millis();
+  if (verbose) logp("Tes mode pulsa TRIG=16 ECHO=17:\n");
+  if (tryPulse(PIN_US_TRIG, PIN_US_ECHO, verbose)) { usMode = US_PULSE; goto done; }
+  if (verbose) logp("Tes mode UART 9600 (TX sensor->17, RX sensor->16):\n");
+  if (tryUart(verbose)) { usMode = US_UART; goto done; }
+  if (verbose) logp("Tes pin tertukar TRIG=17 ECHO=16:\n");
+  if (tryPulse(PIN_US_ECHO, PIN_US_TRIG, verbose)) { usMode = US_PULSE_SWAP; goto done; }
+  usPinsPulse(PIN_US_TRIG, PIN_US_ECHO);
+  usMode = US_NONE;
+done:
+  logp("Ultrasonik: %s\n", usModeName());
+  if (verbose && usMode == US_NONE) {
+    logp("  -> Tidak ada respons. Cek: VCC 5V, GND bersama, pembagi ECHO (10k ke ECHO, 20k ke GND),\n");
+    logp("     arahkan ke benda >50 cm. Ukur VCC sensor dengan multimeter.\n");
+  }
+}
+
 float readDistanceCm() {
-  float r[5];
+  if (usMode == US_NONE) {
+    if (millis() - usLastDetect > 30000) detectUltrasonic(false);  // coba lagi tiap 30 dtk
+    if (usMode == US_NONE) return NAN;
+  }
+  float r[3];
   int n = 0;
-  for (int i = 0; i < 5; i++) {
-    digitalWrite(PIN_US_TRIG, LOW);
-    delayMicroseconds(4);
-    digitalWrite(PIN_US_TRIG, HIGH);
-    delayMicroseconds(20);           // JSN-SR04T butuh pulsa lebih panjang dari 10us
-    digitalWrite(PIN_US_TRIG, LOW);
-    unsigned long us = pulseIn(PIN_US_ECHO, HIGH, 30000UL); // maks ~5 m
-    if (us > 0) r[n++] = us * 0.0343f / 2.0f;
-    delay(15);
+  for (int i = 0; i < 3; i++) {
+    if (usMode == US_UART) {
+      int mm = uartReadMm(150);
+      if (mm > 0) r[n++] = mm / 10.0f;
+    } else {
+      unsigned long us = pulseOnce(usTrig, usEcho);
+      if (us) r[n++] = us * 0.0343f / 2.0f;
+      delay(60);                       // JSN-SR04T butuh jeda antar ukur
+    }
   }
   if (n == 0) return NAN;
   for (int i = 1; i < n; i++) {
@@ -362,6 +469,7 @@ void printHelp() {
   logp("tds <ppm>    : celup probe TDS di larutan standar, mis. tds 707\n");
   logp("tinggi <cm>  : jarak sensor ultrasonik ke dasar kolam, mis. tinggi 120\n");
   logp("info         : tampilkan nilai kalibrasi\n");
+  logp("ustes        : diagnosa sensor ultrasonik (pulsa/UART/pin tertukar)\n");
   logp("wifi         : status WiFi & alamat dashboard\n");
   logp("wifireset    : hapus WiFi tersimpan, buka portal " AP_NAME "\n");
   logp("reset        : kembalikan kalibrasi ke default\n");
@@ -439,6 +547,8 @@ void handleCommand(String cmd) {
     wm.resetSettings();
     delay(500);
     ESP.restart();
+  } else if (cmd == "ustes") {
+    detectUltrasonic(true);
   } else if (cmd == "info") {
     printCalib();
   } else if (cmd == "reset") {
@@ -479,9 +589,7 @@ void setup() {
   analogSetPinAttenuation(PIN_TURBIDITY, ADC_11db);
   analogSetPinAttenuation(PIN_TDS, ADC_11db);
 
-  pinMode(PIN_US_TRIG, OUTPUT);
-  pinMode(PIN_US_ECHO, INPUT);
-  digitalWrite(PIN_US_TRIG, LOW);
+  detectUltrasonic(true);
 
   ds18b20.begin();
   ds18b20.setResolution(12);

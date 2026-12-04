@@ -59,6 +59,7 @@ Board tidak terdeteksi? Tahan **BOOT**, tekan **RST**, lepas BOOT.
 | `tds 707` | Probe TDS di larutan standar (isi sesuai nilai ppm larutan) |
 | `tinggi 120` | Jarak sensor ultrasonik ke dasar kolam (cm) → tinggi air = tinggi − jarak |
 | `info` | Lihat nilai kalibrasi |
+| `ustes` | Diagnosa ultrasonik: tes mode pulsa, UART (A02YYUW), dan pin tertukar |
 | `wifi` | Status WiFi & alamat dashboard |
 | `wifireset` | Hapus WiFi tersimpan, buka portal setup |
 | `reset` | Kembalikan ke default |
