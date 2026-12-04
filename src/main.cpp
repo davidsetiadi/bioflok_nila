@@ -16,13 +16,14 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <Preferences.h>
+#include "esp32-hal-matrix.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
 #include <WiFiManager.h>
 #include "dashboard.h"
 
-#define FW_VERSION "1.2.0"
+#define FW_VERSION "1.2.1"
 
 // ===================== PIN =====================
 #define PIN_PH        4
@@ -182,7 +183,14 @@ uint8_t usTrig = PIN_US_TRIG, usEcho = PIN_US_ECHO;
 unsigned long usLastDetect = 0;
 bool uartOn = false;
 
-void uartOff() { if (uartOn) { Serial1.end(); uartOn = false; } }
+void uartOff() {
+  if (!uartOn) return;
+  Serial1.end();
+  // lepas GPIO dari jalur UART (core 2.x tidak melakukannya otomatis)
+  pinMatrixOutDetach(PIN_US_TRIG, false, false);
+  pinMatrixOutDetach(PIN_US_ECHO, false, false);
+  uartOn = false;
+}
 
 const char *usModeName() {
   switch (usMode) {
@@ -233,6 +241,15 @@ bool tryPulse(uint8_t trig, uint8_t echo, bool verbose) {
   usPinsPulse(trig, echo);
   delay(5);
   if (verbose) logp("  ECHO (GPIO%d) saat diam: %s\n", echo, digitalRead(echo) ? "HIGH" : "LOW");
+  if (verbose) {
+    // tes apakah kabel TRIG ditarik HIGH dari luar (pull-up sensor / tersambung 5V)
+    pinMode(trig, INPUT);
+    delay(2);
+    int lv = digitalRead(trig);
+    pinMode(trig, OUTPUT);
+    digitalWrite(trig, LOW);
+    logp("  TRIG (GPIO%d) dilepas: %s\n", trig, lv ? "HIGH (ada pull-up/tegangan dari sensor -> kabel terhubung)" : "LOW (tidak ada tegangan dari sensor -> cek kabel TRIG)");
+  }
   int ok = 0;
   for (int i = 0; i < 3; i++) {
     unsigned long us = pulseOnce(trig, echo);
